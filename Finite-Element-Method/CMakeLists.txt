@@ -27,8 +27,10 @@ if(GNUPLOT_EXECUTABLE)
 	add_custom_target(plots
 		COMMAND fem_1d_poisson
 		COMMAND fem_2d_poisson
+		COMMAND fem_2d_heat
 		COMMAND ${GNUPLOT_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/plots/poisson_1d.gp
 		COMMAND ${GNUPLOT_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/plots/poisson_2d.gp
+		COMMAND ${GNUPLOT_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/plots/heat_2d.gp
 		WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 		DEPENDS ${FEM_EXECUTABLES}
 		COMMENT "Running FEM solvers and rendering figures with gnuplot"
