@@ -31,7 +31,8 @@ set(FEM_PROBLEMS
 	fem_eigenmodes:eigenmodes
 	fem_wave:wave
 	fem_elasticity:elasticity
-	fem_supg:supg)
+	fem_supg:supg
+	fem_topopt:topopt)
 find_program(GNUPLOT_EXECUTABLE gnuplot)
 if(GNUPLOT_EXECUTABLE)
 	set(PLOT_COMMANDS "")

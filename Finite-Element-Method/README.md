@@ -1,6 +1,6 @@
-# Linear finite elements for elliptic, parabolic, hyperbolic and eigenvalue problems
+# Linear finite elements for elliptic, parabolic, hyperbolic and eigenvalue problems, and structural optimization
 
-A C++20 implementation of continuous piecewise-linear ($P_1$) finite elements in one and two dimensions, with no external dependencies. Eight model problems are solved: diffusion, heat conduction, adaptive refinement at a corner singularity, membrane eigenmodes, wave diffraction, linear elasticity and convection-dominated transport. Each is compared against exact or reference values. Figures are produced with gnuplot.
+A C++20 implementation of continuous piecewise-linear ($P_1$) finite elements in one and two dimensions, with no external dependencies. Nine model problems are solved: diffusion, heat conduction, adaptive refinement at a corner singularity, membrane eigenmodes, wave diffraction, linear elasticity, convection-dominated transport and topology optimization of elastic structures. Each is compared against exact or reference values. Figures are produced with gnuplot.
 
 ## 1. Method
 
@@ -18,7 +18,7 @@ $$(M + \Delta t\,\kappa K)\,\mathbf{u}^{n+1} = M\,\mathbf{u}^n .$$
 
 For $P_1$ elements and smooth solutions the expected error estimates are $\lVert u-u_h\rVert_{L^2} = O(h^2)$ and $\lvert u-u_h\rvert_{H^1} = O(h)$.
 
-Nonsymmetric systems (Section 3.8) are solved with restarted GMRES. Locally refined meshes (Section 3.4) are produced by newest-vertex bisection.
+Nonsymmetric systems (Section 3.8) are solved with restarted GMRES. Locally refined meshes (Section 3.4) are produced by newest-vertex bisection. The badly conditioned systems of topology optimization (Section 3.9) are solved directly, by banded Cholesky factorization.
 
 ## 2. Building blocks
 
@@ -206,6 +206,59 @@ This term is consistent, because it vanishes for the exact solution. It adds dif
 
 The exact solution lies in $[0, 1]$. The Galerkin solution oscillates node to node across the whole downstream region, with errors larger than the solution itself. SUPG resolves the interior layer sharply, with a small overshoot at the outflow layer, which no mesh this coarse can resolve. SUPG also makes the system much better conditioned for GMRES.
 
+### 3.9 Topology optimization of elastic structures
+
+Given a design domain, supports, loads and a material budget, where should the material go to make the structure as stiff as possible? Each cell of a structured mesh carries a density $0 \le \rho_e \le 1$, and the problem is
+
+$$\min_{\boldsymbol\rho}\; c(\boldsymbol\rho) = \mathbf{f}^{\mathsf T}\mathbf{u}(\boldsymbol\rho) \quad\text{subject to}\quad K(\boldsymbol\rho)\,\mathbf{u} = \mathbf{f}, \qquad \frac{1}{N}\sum_e \rho_e = V^*, \qquad 0 \le \rho_e \le 1 .$$
+
+The compliance $c$ is twice the strain energy, so minimizing it maximizes stiffness. Every evaluation of $c$ is a full plane-stress elasticity solve (Section 3.7, $E_0 = 1$, $\nu = 0.3$). The formulation has four ingredients:
+
+- **SIMP.** Young's modulus is interpolated as $E(\rho) = E_{\min} + \rho^p(E_0 - E_{\min})$ with $p = 3$ and $E_{\min} = 10^{-9}$. Half-dense material costs half the volume but gives an eighth of the stiffness, which drives the design towards solid and void.
+- **Density filter.** The design variables $x$ are smoothed, $\tilde\rho_e = \sum_f w_{ef}x_f / \sum_f w_{ef}$ with $w_{ef} = \max(0, r_{\min} - \lvert \mathbf{c}_e - \mathbf{c}_f\rvert)$ and $r_{\min} = 2.5$ cells. This imposes a minimum member size and removes checkerboards, without which the problem has no mesh-independent solution.
+- **Heaviside projection.** $\rho_e = [\tanh(\beta\eta) + \tanh(\beta(\tilde\rho_e - \eta))]/[\tanh(\beta\eta) + \tanh(\beta(1-\eta))]$ with $\eta = 1/2$ sharpens the grey band the filter leaves. $\beta$ starts at 1 and is doubled up to 32 each time the design stops changing.
+- **Adjoint gradient and optimality criteria.** The problem is self-adjoint, so $\partial c/\partial\rho_e = -p\rho_e^{p-1}(E_0 - E_{\min})\,\mathbf{u}_e^{\mathsf T}\mathbf{k}_e\mathbf{u}_e$ costs no extra solve. The chain rule through the projection and the transpose of the filter gives $\partial c/\partial x$. The update $x_e \leftarrow x_e\sqrt{-\partial_{x_e}c / (\lambda\,\partial_{x_e}V)}$ is clamped to a move limit of 0.2, with $\lambda$ found by bisection so that the volume constraint holds exactly.
+
+The program first checks the adjoint gradient against central finite differences on a 24 × 8 mesh with a random design and $\beta = 4$. The largest discrepancy is $4.9\times10^{-6}$ of the largest gradient entry for the compliance and $8.6\times10^{-9}$ for the volume.
+
+The stiffness contrast of $10^9$ between solid and void makes the stiffness matrix very badly conditioned, which slows iterative solvers down severely. The state equation is therefore solved directly. Nodes are numbered column by column, which confines the stiffness matrix to a band of half-width $2(n_y + 2) + 1$, and a banded Cholesky factorization (`fem/banded.hpp`) costs about $n\,b^2/2$ operations however ill-conditioned the matrix is.
+
+The three test problems are:
+
+- **MBB beam.** A simply supported beam with a central point load. Only the right half is computed, with $u_x = 0$ on the symmetry line.
+- **Cantilever.** Clamped on the left, with a point load at mid-height on the right.
+- **Bridge.** A deck two cells thick is kept solid (passive cells) and carries a uniform load. It is pinned at the left end and on a roller at the right end.
+
+![Topology optimization](figures/topopt.png)
+
+**Figure 13.** Optimized designs. (a) MBB beam: the computed right half and its mirror image. (b) Cantilever. (c) Bridge. (d) Compliance relative to the final design against iteration; each small step marks a doubling of $\beta$. (e) Grey measure $4N^{-1}\sum_e\rho_e(1-\rho_e)$, which is 1 for a uniform half-dense design and 0 for a pure solid-void design.
+
+| problem | mesh | dofs | band | $V^*$ | iterations | $c$ at end of $\beta = 1$ | final $c$ | uniform plate of equal mass | grey measure |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| MBB beam (half) | 180 × 60 | 22 082 | 125 | 0.50 | 147 | 50.75 | 46.34 | 63.95 | 0.006 |
+| cantilever | 120 × 60 | 14 762 | 125 | 0.40 | 136 | 85.46 | 74.70 | 99.16 | 0.004 |
+| bridge | 160 × 64 | 20 930 | 133 | 0.20 | 227 | 19.34 | 13.90 | 18.35 | 0.004 |
+
+A uniform plate of the same mass is $V^*$ times thinner than the solid domain, so its compliance is $c_{\text{solid}}/V^*$. The optimized structures are 1.32 to 1.38 times stiffer. The continuation in $\beta$ lowers the compliance by a further 9 to 28 %, because the grey material it removes is penalized by SIMP and carries little load for its weight.
+
+The designs are the classical ones:
+
+- **MBB beam.** A truss with a compression top chord, a tension bottom chord and alternating diagonals.
+- **Cantilever.** The Michell-type layout, with two chords meeting at the load and a pair of crossing braces.
+- **Bridge.** A tied arch. The roller cannot resist the horizontal thrust of the arch, so the deck acts as the tie, in tension, and hangs from the arch on rods.
+
+![Evolution](figures/topopt_evolution.png)
+
+**Figure 14.** Formation of the MBB design. At $\beta = 1$ the load paths appear within a few iterations, as diffuse grey bands (a)–(c). The continuation in $\beta$ then sharpens them into members without changing the topology (d)–(f).
+
+![Optimization](figures/topopt.gif)
+
+![Principal stresses](figures/topopt_stress.png)
+
+**Figure 15.** Signed principal stress of largest magnitude in the solid material ($\rho_e \ge 1/2$), scaled by its 98th percentile in each design. Blue is compression and red is tension. (a) MBB beam. (b) Cantilever. (c) Bridge.
+
+The stress field confirms the structural reading of Figure 13. In the MBB beam the top chord is in compression and the bottom chord in tension. In the cantilever the upper chord near the clamp is in tension and the lower one in compression. In the bridge the arch is in compression throughout, while the hangers and the deck that ties the arch are in tension. Most members carry a nearly uniform stress along their length, as in an efficient, nearly fully stressed design.
+
 ## 4. Build
 
 ```bash
@@ -213,7 +266,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target plots
 ```
 
-The `plots` target runs the nine executables and their gnuplot scripts, writing data and figures to `build/results/`. A full run takes about two minutes, most of it in the eigenvalue convergence study. The images in `figures/` are copies of that output.
+The `plots` target runs the ten executables and their gnuplot scripts, writing data and figures to `build/results/`. A full run takes about six minutes, most of it in topology optimization (about 510 elasticity solves) and the eigenvalue convergence study. The images in `figures/` are copies of that output.
 
 ## 5. Code layout
 
@@ -223,6 +276,7 @@ The `plots` target runs the nine executables and their gnuplot scripts, writing 
 | `include/fem/mesh.hpp` | structured triangulations of predicate-defined domains; edge list with neighbors; boundary detected topologically |
 | `include/fem/refine.hpp` | newest-vertex bisection with conforming closure, Dörfler marking |
 | `include/fem/p1.hpp` | $P_1$ geometry, quadrature, stiffness, (weighted) mass and load assembly, $L^2$ and $H^1$ error norms |
+| `include/fem/banded.hpp` | symmetric band matrix with in-place Cholesky factorization and solve |
 | `include/fem/eigen.hpp` | inverse subspace iteration for $K\mathbf{x} = \lambda M\mathbf{x}$; dense Cholesky and Jacobi eigensolver |
 | `include/fem/gnuplot_io.hpp` | output of nodal fields on triangles for gnuplot `pm3d`, mesh wireframes and regular grids |
 | `src/main/` | one executable per problem |

@@ -18,7 +18,7 @@ Numerical solution of partial differential equations by classical discretisation
 | 1D heat equation | explicit finite differences (FTCS) | Python | [`1D Heat Equation`](1D%20Heat%20Equation/) |
 | 1D viscous Burgers equation | TVD finite volumes, minmod limiter | Python | [`1D Burgers' Equation`](1D%20Burgers'%20Equation/) |
 | 2D Burgers equations | explicit finite differences | Python | [`2D Burgers' Equation`](2D%20Burgers'%20Equation/) |
-| Poisson and heat equations, adaptive refinement, membrane eigenmodes, double-slit diffraction, plane elasticity, SUPG for convection–diffusion | $P_1$ finite elements | C++20, gnuplot | [`Finite-Element-Method`](Finite-Element-Method/) |
+| Poisson and heat equations, adaptive refinement, membrane eigenmodes, double-slit diffraction, plane elasticity, SUPG for convection–diffusion, topology optimization of elastic structures | $P_1$ finite elements | C++20, gnuplot | [`Finite-Element-Method`](Finite-Element-Method/) |
 | 1D one-group neutron diffusion | finite differences | C++ | [`Neutron-Transport`](Neutron-Transport/) |
 | 2D flow past a cylinder, $Re = 150$ | Fourier pseudo-spectral, Brinkman penalization | NumPy | [`2D Navier-Stokes`](2D%20Navier-Stokes/) |
 | 3D Taylor–Green vortex, $Re = 1600$ | Fourier pseudo-spectral | PyTorch | [`3D Navier-Stokes`](3D%20Navier-Stokes/) |
