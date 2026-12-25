@@ -25,6 +25,26 @@ struct TriMesh {
     std::size_t num_nodes() const { return nodes.size(); }
 };
 
+// Sets mesh.boundary from the topology alone: an edge owned by a single
+// triangle is a boundary edge, and both of its vertices are boundary nodes.
+inline void mark_boundary(TriMesh& mesh) {
+    std::map<std::pair<std::size_t, std::size_t>, int> edge_count;
+    for (const Triangle& t : mesh.triangles) {
+        for (int e = 0; e < 3; ++e) {
+            const std::size_t p = t[e];
+            const std::size_t q = t[(e + 1) % 3];
+            ++edge_count[{std::min(p, q), std::max(p, q)}];
+        }
+    }
+    mesh.boundary.assign(mesh.nodes.size(), false);
+    for (const auto& [edge, count] : edge_count) {
+        if (count == 1) {
+            mesh.boundary[edge.first] = true;
+            mesh.boundary[edge.second] = true;
+        }
+    }
+}
+
 // Triangulates the cells of an nx-by-ny grid over [x0,x1] x [y0,y1] whose centre
 // satisfies keep(centre). Each kept cell is split into two triangles.
 //
@@ -64,26 +84,44 @@ TriMesh structured_mesh(double x0, double x1, double y0, double y1, std::size_t 
         }
     }
 
-    std::map<std::pair<std::size_t, std::size_t>, int> edge_count;
-    for (const Triangle& t : mesh.triangles) {
-        for (int e = 0; e < 3; ++e) {
-            const std::size_t p = t[e];
-            const std::size_t q = t[(e + 1) % 3];
-            ++edge_count[{std::min(p, q), std::max(p, q)}];
-        }
-    }
-    mesh.boundary.assign(mesh.nodes.size(), false);
-    for (const auto& [edge, count] : edge_count) {
-        if (count == 1) {
-            mesh.boundary[edge.first] = true;
-            mesh.boundary[edge.second] = true;
-        }
-    }
+    mark_boundary(mesh);
     return mesh;
 }
 
 inline TriMesh rectangle_mesh(double x0, double x1, double y0, double y1, std::size_t nx, std::size_t ny) {
     return structured_mesh(x0, x1, y0, y1, nx, ny, [](const Point&) { return true; });
+}
+
+// An edge of the triangulation with the (one or two) triangles that own it.
+// For a boundary edge right == none.
+struct Edge {
+    static constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+    std::size_t a;      // vertex indices, a < b
+    std::size_t b;
+    std::size_t left;   // a triangle that owns the edge
+    std::size_t right;  // the other owner, or none on the boundary
+
+    bool on_boundary() const { return right == none; }
+};
+
+inline std::vector<Edge> mesh_edges(const TriMesh& mesh) {
+    std::map<std::pair<std::size_t, std::size_t>, std::size_t> index;
+    std::vector<Edge> edges;
+    edges.reserve(3 * mesh.triangles.size() / 2 + 16);
+    for (std::size_t k = 0; k < mesh.triangles.size(); ++k) {
+        const Triangle& t = mesh.triangles[k];
+        for (int e = 0; e < 3; ++e) {
+            const std::size_t p = std::min(t[e], t[(e + 1) % 3]);
+            const std::size_t q = std::max(t[e], t[(e + 1) % 3]);
+            const auto [it, inserted] = index.try_emplace({p, q}, edges.size());
+            if (inserted) {
+                edges.push_back({p, q, k, Edge::none});
+            } else {
+                edges[it->second].right = k;
+            }
+        }
+    }
+    return edges;
 }
 
 }  // namespace fem

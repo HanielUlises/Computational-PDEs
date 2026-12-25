@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace fem {
@@ -64,6 +65,16 @@ public:
         return y;
     }
 
+    // Calls visit(row, col, value) for every stored entry, row by row.
+    template <class Visit>
+    void for_each(Visit visit) const {
+        for (std::size_t i = 0; i < n_; ++i) {
+            for (std::size_t k = row_ptr_[i]; k < row_ptr_[i + 1]; ++k) {
+                visit(i, col_[k], val_[k]);
+            }
+        }
+    }
+
     std::vector<double> diagonal() const {
         std::vector<double> d(n_, 0.0);
         for (std::size_t i = 0; i < n_; ++i) {
@@ -99,10 +110,23 @@ struct SolveResult {
     bool converged;
 };
 
+inline std::vector<double> inverse_diagonal(const CsrMatrix& A, const char* who) {
+    std::vector<double> inv_diag = A.diagonal();
+    for (double& d : inv_diag) {
+        if (d == 0.0) {
+            throw std::runtime_error(std::string(who) + ": zero on the diagonal");
+        }
+        d = 1.0 / d;
+    }
+    return inv_diag;
+}
+
 // Jacobi-preconditioned conjugate gradient for symmetric positive definite A.
-// x is used as the initial guess (resized and zero-filled if empty).
+// x is used as the initial guess (resized and zero-filled if empty). If history
+// is given, the relative residual of every iterate is appended to it.
 inline SolveResult solve_pcg(const CsrMatrix& A, const std::vector<double>& b, std::vector<double>& x,
-                             double tol = 1e-12, std::size_t max_iter = 0) {
+                             double tol = 1e-12, std::size_t max_iter = 0,
+                             std::vector<double>* history = nullptr) {
     const std::size_t n = A.size();
     if (max_iter == 0) {
         max_iter = 10 * n + 100;
@@ -115,13 +139,7 @@ inline SolveResult solve_pcg(const CsrMatrix& A, const std::vector<double>& b, s
         return {0, 0.0, true};
     }
 
-    std::vector<double> inv_diag = A.diagonal();
-    for (double& d : inv_diag) {
-        if (d == 0.0) {
-            throw std::runtime_error("solve_pcg: zero on the diagonal");
-        }
-        d = 1.0 / d;
-    }
+    const std::vector<double> inv_diag = inverse_diagonal(A, "solve_pcg");
 
     std::vector<double> r = A.multiply(x);
     for (std::size_t i = 0; i < n; ++i) {
@@ -136,6 +154,9 @@ inline SolveResult solve_pcg(const CsrMatrix& A, const std::vector<double>& b, s
 
     for (std::size_t k = 0; k < max_iter; ++k) {
         const double rel = norm2(r) / b_norm;
+        if (history) {
+            history->push_back(rel);
+        }
         if (rel < tol) {
             return {k, rel, true};
         }
@@ -156,6 +177,116 @@ inline SolveResult solve_pcg(const CsrMatrix& A, const std::vector<double>& b, s
         }
     }
     return {max_iter, norm2(r) / b_norm, false};
+}
+
+// Restarted GMRES(m) with right Jacobi preconditioning, for general
+// nonsymmetric A such as the convection-diffusion operator. Each cycle builds an
+// Arnoldi basis of up to `restart` vectors and minimises the residual over it
+// (Givens rotations on the Hessenberg matrix); the residual norm never grows.
+// Same conventions as solve_pcg; iterations counts inner (Arnoldi) steps.
+inline SolveResult solve_gmres(const CsrMatrix& A, const std::vector<double>& b, std::vector<double>& x,
+                               double tol = 1e-12, std::size_t restart = 100, std::size_t max_iter = 0) {
+    const std::size_t n = A.size();
+    if (max_iter == 0) {
+        max_iter = 10 * n + 100;
+    }
+    x.resize(n, 0.0);
+    const double b_norm = norm2(b);
+    if (b_norm == 0.0) {
+        std::fill(x.begin(), x.end(), 0.0);
+        return {0, 0.0, true};
+    }
+    const std::vector<double> inv_diag = inverse_diagonal(A, "solve_gmres");
+    const std::size_t m = restart;
+
+    std::vector<std::vector<double>> V(m + 1, std::vector<double>(n));
+    std::vector<std::vector<double>> H(m + 1, std::vector<double>(m, 0.0));  // H[i][j]
+    std::vector<double> cs(m), sn(m), e1(m + 1);
+    std::vector<double> z(n);
+
+    std::size_t total = 0;
+    double rel = 1.0;
+    while (total < max_iter) {
+        std::vector<double> r = A.multiply(x);
+        for (std::size_t i = 0; i < n; ++i) {
+            r[i] = b[i] - r[i];
+        }
+        const double beta = norm2(r);
+        rel = beta / b_norm;
+        if (rel < tol) {
+            return {total, rel, true};
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            V[0][i] = r[i] / beta;
+        }
+        std::fill(e1.begin(), e1.end(), 0.0);
+        e1[0] = beta;
+
+        std::size_t k = 0;
+        for (; k < m && total < max_iter; ++k, ++total) {
+            for (std::size_t i = 0; i < n; ++i) {
+                z[i] = inv_diag[i] * V[k][i];
+            }
+            std::vector<double> w = A.multiply(z);
+            for (std::size_t j = 0; j <= k; ++j) {  // modified Gram-Schmidt
+                H[j][k] = dot(w, V[j]);
+                for (std::size_t i = 0; i < n; ++i) {
+                    w[i] -= H[j][k] * V[j][i];
+                }
+            }
+            H[k + 1][k] = norm2(w);
+            if (H[k + 1][k] > 0.0) {
+                for (std::size_t i = 0; i < n; ++i) {
+                    V[k + 1][i] = w[i] / H[k + 1][k];
+                }
+            }
+            for (std::size_t j = 0; j < k; ++j) {  // apply the previous rotations
+                const double t = cs[j] * H[j][k] + sn[j] * H[j + 1][k];
+                H[j + 1][k] = -sn[j] * H[j][k] + cs[j] * H[j + 1][k];
+                H[j][k] = t;
+            }
+            const double d = std::hypot(H[k][k], H[k + 1][k]);
+            cs[k] = H[k][k] / d;
+            sn[k] = H[k + 1][k] / d;
+            H[k][k] = d;
+            H[k + 1][k] = 0.0;
+            e1[k + 1] = -sn[k] * e1[k];
+            e1[k] = cs[k] * e1[k];
+            rel = std::abs(e1[k + 1]) / b_norm;
+            if (rel < tol) {
+                ++k;
+                ++total;
+                break;
+            }
+        }
+        // Solve the k x k triangular system and update x = x + M^{-1} V y.
+        std::vector<double> y(k);
+        for (std::size_t i = k; i-- > 0;) {
+            double s = e1[i];
+            for (std::size_t j = i + 1; j < k; ++j) {
+                s -= H[i][j] * y[j];
+            }
+            y[i] = s / H[i][i];
+        }
+        std::fill(z.begin(), z.end(), 0.0);
+        for (std::size_t j = 0; j < k; ++j) {
+            for (std::size_t i = 0; i < n; ++i) {
+                z[i] += y[j] * V[j][i];
+            }
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            x[i] += inv_diag[i] * z[i];
+        }
+        if (rel < tol) {
+            std::vector<double> r_true = A.multiply(x);
+            for (std::size_t i = 0; i < n; ++i) {
+                r_true[i] = b[i] - r_true[i];
+            }
+            rel = norm2(r_true) / b_norm;
+            return {total, rel, rel < 10 * tol};
+        }
+    }
+    return {total, rel, false};
 }
 
 // Imposes Dirichlet conditions u_i = g_i for every i with fixed[i] == true by

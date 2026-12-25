@@ -90,19 +90,33 @@ std::vector<Triplet> stiffness_triplets(const TriMesh& mesh, Kappa kappa) {
     return out;
 }
 
-// Triplets of the consistent mass matrix  integral of phi_i phi_j.
-inline std::vector<Triplet> mass_triplets(const TriMesh& mesh) {
+// Triplets of the weighted mass matrix  integral of rho phi_i phi_j, with rho
+// evaluated at each triangle's centroid. Triangles where rho vanishes are skipped.
+template <class Rho>
+std::vector<Triplet> weighted_mass_triplets(const TriMesh& mesh, Rho rho) {
     std::vector<Triplet> out;
     out.reserve(9 * mesh.triangles.size());
     for (const Triangle& t : mesh.triangles) {
-        const P1Geometry g = p1_geometry(mesh.nodes[t[0]], mesh.nodes[t[1]], mesh.nodes[t[2]]);
+        const Point& p0 = mesh.nodes[t[0]];
+        const Point& p1 = mesh.nodes[t[1]];
+        const Point& p2 = mesh.nodes[t[2]];
+        const double r = rho(Point{(p0.x + p1.x + p2.x) / 3.0, (p0.y + p1.y + p2.y) / 3.0});
+        if (r == 0.0) {
+            continue;
+        }
+        const P1Geometry g = p1_geometry(p0, p1, p2);
         for (int i = 0; i < 3; ++i) {
             for (int j = 0; j < 3; ++j) {
-                out.push_back({t[i], t[j], g.area / 12.0 * (i == j ? 2.0 : 1.0)});
+                out.push_back({t[i], t[j], r * g.area / 12.0 * (i == j ? 2.0 : 1.0)});
             }
         }
     }
     return out;
+}
+
+// Triplets of the consistent mass matrix  integral of phi_i phi_j.
+inline std::vector<Triplet> mass_triplets(const TriMesh& mesh) {
+    return weighted_mass_triplets(mesh, [](const Point&) { return 1.0; });
 }
 
 // Load vector  integral of f phi_i, with the degree-2 rule.
