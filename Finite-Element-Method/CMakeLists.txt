@@ -21,16 +21,30 @@ foreach(exe_src IN LISTS EXECUTABLE_SOURCES)
 endforeach()
 
 # `cmake --build build --target plots` runs every solver and renders the figures
-# into build/results/.
+# into build/results/. Each entry pairs an executable with its gnuplot script.
+set(FEM_PROBLEMS
+	fem_basics:basics
+	fem_1d_poisson:poisson_1d
+	fem_2d_poisson:poisson_2d
+	fem_2d_heat:heat_2d
+	fem_adaptive:adaptive
+	fem_eigenmodes:eigenmodes
+	fem_wave:wave
+	fem_elasticity:elasticity
+	fem_supg:supg)
 find_program(GNUPLOT_EXECUTABLE gnuplot)
 if(GNUPLOT_EXECUTABLE)
+	set(PLOT_COMMANDS "")
+	foreach(entry IN LISTS FEM_PROBLEMS)
+		string(REPLACE ":" ";" pair ${entry})
+		list(GET pair 0 exe)
+		list(GET pair 1 script)
+		list(APPEND PLOT_COMMANDS
+			COMMAND ${exe}
+			COMMAND ${GNUPLOT_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/plots/${script}.gp)
+	endforeach()
 	add_custom_target(plots
-		COMMAND fem_1d_poisson
-		COMMAND fem_2d_poisson
-		COMMAND fem_2d_heat
-		COMMAND ${GNUPLOT_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/plots/poisson_1d.gp
-		COMMAND ${GNUPLOT_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/plots/poisson_2d.gp
-		COMMAND ${GNUPLOT_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/plots/heat_2d.gp
+		${PLOT_COMMANDS}
 		WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 		DEPENDS ${FEM_EXECUTABLES}
 		COMMENT "Running FEM solvers and rendering figures with gnuplot"
