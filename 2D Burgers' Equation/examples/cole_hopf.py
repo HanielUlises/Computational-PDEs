@@ -10,7 +10,7 @@ viscous shocks of width O(nu) by t ~ 0.5, which then merge into a network.
 The schemes are run to t = 1, when the fronts are steepest, on grids of 32^2
 to 256^2 nodes.
 
-    python examples/cole_hopf.py        (about five minutes)
+    python examples/cole_hopf.py        (about three minutes)
 """
 
 import pathlib
